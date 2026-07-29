@@ -132,6 +132,20 @@ def all_lowercase(value: str | list) -> tuple[None, str | list]:
     return None, value.lower().strip()
 
 
+def validate_trusted_proxy_cidrs(value: list[str]) -> ValidateResult:
+    """Accept only explicit host addresses for trusted Authentik proxy peers."""
+    normalized = []
+    for entry in value:
+        try:
+            network = ipaddress.ip_network(entry.strip(), strict=True)
+        except ValueError:
+            return "Invalid trusted proxy address", None
+        if network.num_addresses != 1:
+            return "Trusted proxy entries must be single IP addresses", None
+        normalized.append(str(network))
+    return None, normalized
+
+
 def lower_case_ext(value: str | list) -> tuple[None, str | list]:
     """Generate lower case extension(s), without dot"""
     if isinstance(value, list):
@@ -552,6 +566,9 @@ ipv6_servers = OptionBool("misc", "ipv6_servers", True)
 url_base = OptionStr("misc", "url_base", "", validation=validate_url_base)
 host_whitelist = OptionList("misc", "host_whitelist", validation=all_lowercase)
 local_ranges = OptionList("misc", "local_ranges", protect=True)
+authentik_proxy_trusted_proxies = OptionList(
+    "misc", "authentik_proxy_trusted_proxies", validation=validate_trusted_proxy_cidrs, protect=True, public=False
+)
 max_url_retries = OptionNumber("misc", "max_url_retries", 10, minval=1)
 downloader_sleep_time = OptionNumber("misc", "downloader_sleep_time", 10, minval=0)
 receive_threads = OptionNumber("misc", "receive_threads", 2, minval=1)

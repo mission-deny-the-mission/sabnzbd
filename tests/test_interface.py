@@ -28,6 +28,39 @@ from sabnzbd.misc import is_local_addr, is_loopback_addr
 
 class TestInterfaceFunctions:
     @pytest.mark.parametrize(
+        "config, remote_ip, authentik_username, xff_header, expected",
+        [
+            ({"authentik_proxy_trusted_proxies": ["10.4.0.12/32"], "html_login": True}, "10.4.0.12", "harry", None, True),
+            ({"authentik_proxy_trusted_proxies": ["10.4.0.12/32"], "html_login": True}, "10.4.0.12", "harry", "203.0.113.1", True),
+            ({"authentik_proxy_trusted_proxies": ["10.4.0.12/32"], "html_login": True}, "10.4.0.13", "harry", None, False),
+            ({"authentik_proxy_trusted_proxies": ["10.4.0.12/32"], "html_login": True}, "10.4.0.13", "harry", "10.4.0.12", False),
+            ({"authentik_proxy_trusted_proxies": ["10.4.0.12/32"], "html_login": True}, "10.4.0.12", None, None, False),
+            ({"authentik_proxy_trusted_proxies": ["10.4.0.12/32"], "html_login": True}, "10.4.0.12", "   ", None, False),
+        ],
+    )
+    @pytest.mark.config()
+    def test_authentik_proxy_sso(self, config, remote_ip, authentik_username, xff_header, expected):
+        cherrypy.request.remote.ip = remote_ip
+        cherrypy.request.headers["X-Authentik-Username"] = authentik_username
+        cherrypy.request.headers["X-Forwarded-For"] = xff_header
+        assert interface.check_authentik_proxy_sso() is expected
+        assert interface.check_login() is expected
+
+    @pytest.mark.parametrize("config", [{"authentik_proxy_trusted_proxies": ["10.4.0.12/32"]}])
+    @pytest.mark.config()
+    def test_authentik_proxy_sso_disables_basic_auth(self, config):
+        conf = {}
+        interface.set_auth(conf)
+        assert conf["tools.auth_basic.on"] is False
+
+    @pytest.mark.parametrize("config", [{"authentik_proxy_trusted_proxies": ["10.4.0.12/32"]}])
+    @pytest.mark.config()
+    def test_authentik_proxy_sso_login_page_does_not_accept_local_credentials(self, config):
+        page = interface.LoginPage()
+        assert page.index(username="local", password="password") == interface._MSG_MISSING_AUTH
+        assert cherrypy.response.status == 401
+
+    @pytest.mark.parametrize(
         "remote_ip, local_ranges, xff_header, result_with_xff",
         [
             ("10.11.12.13", None, None, True),

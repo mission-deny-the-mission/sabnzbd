@@ -102,6 +102,22 @@ class TestOptions:
         # Reset database
         config.CFG_DATABASE = {}
 
+    @pytest.mark.parametrize(
+        "value, expected_error, expected_value",
+        [
+            (["10.4.0.12", "fd00:4::12"], None, ["10.4.0.12/32", "fd00:4::12/128"]),
+            (["10.4."], "Invalid trusted proxy address", None),
+            (["10.4.0.1/24"], "Invalid trusted proxy address", None),
+            (["0.0.0.0/0"], "Trusted proxy entries must be single IP addresses", None),
+            (["10.4.0.0/16"], "Trusted proxy entries must be single IP addresses", None),
+            (["2000::/3"], "Trusted proxy entries must be single IP addresses", None),
+        ],
+    )
+    def test_trusted_proxy_cidr_validator(self, value, expected_error, expected_value):
+        error, normalized = sabnzbd.cfg.validate_trusted_proxy_cidrs(value)
+        assert error == expected_error
+        assert normalized == expected_value
+
     def test_migrate_web_password_to_hash(self, tmp_path):
         ini_file = tmp_path / "sabnzbd.ini"
         ini_file.write_text("__version__ = 19\n[misc]\nusername = user\npassword = old-web-password\n")
