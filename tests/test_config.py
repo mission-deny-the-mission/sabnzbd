@@ -19,6 +19,7 @@
 tests.test_config - Tests of config methods
 """
 
+import importlib
 import io
 import os
 import shutil
@@ -75,6 +76,48 @@ class TestOptions:
         test_option = config.OptionPassword(self.test_section, self.test_keyword, default_val="test_password")
         assert test_option.get_dict() == {self.test_keyword: "test_password"}
         assert test_option.get_dict(for_public_api=True) == {self.test_keyword: "**********"}
+
+        # Reset database
+        config.CFG_DATABASE = {}
+
+    def test_password_hash(self):
+        test_option = config.OptionPasswordHash(self.test_section, self.test_keyword)
+        test_option.set("correct horse battery staple")
+
+        assert test_option().startswith("pbkdf2_sha256$600000$")
+        assert "correct horse battery staple" not in test_option()
+        assert test_option.verify("correct horse battery staple")
+        assert not test_option.verify("wrong password")
+        assert test_option.get_dict() == {self.test_keyword: "**********"}
+        assert test_option.get_dict(for_public_api=True) == {self.test_keyword: "**********"}
+
+        original_hash = test_option()
+        test_option.set("**********")
+        assert test_option() == original_hash
+
+        test_option.set("")
+        assert test_option() == ""
+        assert not test_option.verify("correct horse battery staple")
+
+        # Reset database
+        config.CFG_DATABASE = {}
+
+    def test_migrate_web_password_to_hash(self, tmp_path):
+        ini_file = tmp_path / "sabnzbd.ini"
+        ini_file.write_text("__version__ = 19\n[misc]\nusername = user\npassword = old-web-password\n")
+
+        config.CFG_DATABASE = {}
+        importlib.reload(sabnzbd.cfg)
+
+        result, message = config.read_config(str(ini_file))
+        assert result, message
+        assert sabnzbd.cfg.password() == ""
+        assert sabnzbd.cfg.password_hash.verify("old-web-password")
+
+        assert config.save_config()
+        saved_config = ini_file.read_text()
+        assert "password_hash = pbkdf2_sha256$" in saved_config
+        assert "old-web-password" not in saved_config
 
         # Reset database
         config.CFG_DATABASE = {}

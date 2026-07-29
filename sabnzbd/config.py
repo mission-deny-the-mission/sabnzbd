@@ -19,6 +19,9 @@
 sabnzbd.config - Configuration Support
 """
 
+import base64
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -425,6 +428,57 @@ class OptionPassword(Option):
     def __call__(self) -> str:
         """get() replacement"""
         return self.get()
+
+
+class OptionPasswordHash(Option):
+    """One-way password hash for credentials that never need recovery."""
+
+    prefix = "pbkdf2_sha256"
+    iterations = 600_000
+
+    def __init__(self, section: str, keyword: str, default_val: str = "", add: bool = True):
+        self.get_string = self.get_stars
+        super().__init__(section, keyword, default_val, add=add)
+
+    def get_stars(self) -> str:
+        return "*" * 10 if self.get() else ""
+
+    def get_dict(self, for_public_api: bool = False) -> dict[str, str]:
+        return {self.keyword: self.get_stars()}
+
+    def set(self, value: str):
+        """Set a persisted hash, or hash a newly supplied plaintext password."""
+        if value is None or (value and not value.strip("*")):
+            return
+        if value == "":
+            super().set("")
+        elif value.startswith(f"{self.prefix}$"):
+            super().set(value)
+        else:
+            super().set(self.hash_password(value))
+
+    @classmethod
+    def hash_password(cls, password: str) -> str:
+        salt = base64.b64encode(os.urandom(16)).decode("ascii")
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("ascii"), cls.iterations)
+        encoded_digest = base64.b64encode(digest).decode("ascii")
+        return f"{cls.prefix}${cls.iterations}${salt}${encoded_digest}"
+
+    def verify(self, password: str) -> bool:
+        """Verify a plaintext password using a timing-safe comparison."""
+        try:
+            algorithm, iterations, salt, expected_digest = self.get().split("$", 3)
+            if algorithm != self.prefix:
+                return False
+            digest = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt.encode("ascii"), int(iterations)
+            )
+            return hmac.compare_digest(base64.b64encode(digest).decode("ascii"), expected_digest)
+        except (AttributeError, TypeError, ValueError):
+            return False
+
+    def __call__(self) -> str:
+        return self.get() or ""
 
 
 class ConfigServer:
@@ -939,7 +993,20 @@ def _read_config(path, try_backup=False):
         for sorter in CFG_OBJ["sorters"]:
             ConfigSorter(sorter, CFG_OBJ["sorters"][sorter])
 
+    # Migrate the historical plaintext web password at the first startup of a
+    # version that supports password_hash. Passwords of Usenet servers remain
+    # OptionPassword values and are intentionally not touched.
+    migrated_web_password = bool(sabnzbd.cfg.password() and not sabnzbd.cfg.password_hash())
+    if migrated_web_password:
+        sabnzbd.cfg.password_hash.set(sabnzbd.cfg.password())
+        sabnzbd.cfg.password.set("")
+        logging.info("Migrated the web interface password to a one-way hash")
+
+    # Preserve the usual post-load clean state. The initial write is performed
+    # immediately so the plaintext credential is removed before normal startup.
     CFG_MODIFIED = False
+    if migrated_web_password:
+        save_config(force=True)
     return True, ""
 
 
@@ -1008,6 +1075,7 @@ def save_config(force=False):
         renamer(bakname, filename)
 
     return res
+
 
 
 def create_config_backup() -> str | bool:

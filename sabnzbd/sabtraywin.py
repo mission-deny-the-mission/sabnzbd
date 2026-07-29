@@ -340,7 +340,7 @@ class SABTrayThread(Thread):
 
     def nologin(self):
         sabnzbd.cfg.username.set("")
-        sabnzbd.cfg.password.set("")
+        sabnzbd.cfg.password_hash.set("")
         sabnzbd.config.save_config()
         sabnzbd.trigger_restart()
 
