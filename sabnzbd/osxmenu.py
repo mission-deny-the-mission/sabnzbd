@@ -529,6 +529,7 @@ class SABnzbdDelegate(NSObject):
     def restartNoLogin_(self, sender):
         sabnzbd.cfg.username.set("")
         sabnzbd.cfg.password.set("")
+        sabnzbd.cfg.password_hash.set("")
         sabnzbd.config.save_config()
         self.setMenuTitle_("\n\n%s\n" % (T("Stopping...")))
         sabnzbd.trigger_restart()

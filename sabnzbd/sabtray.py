@@ -177,6 +177,7 @@ class SABTrayThread(SysTrayIconThread):
     def nologin(self, icon):
         sabnzbd.cfg.username.set("")
         sabnzbd.cfg.password.set("")
+        sabnzbd.cfg.password_hash.set("")
         sabnzbd.config.save_config()
         self.hover_text = T("Restart")
         sabnzbd.trigger_restart()

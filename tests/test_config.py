@@ -20,6 +20,7 @@ tests.test_config - Tests of config methods
 """
 from sabnzbd.filesystem import long_path
 from tests.testhelper import *
+import importlib
 import shutil
 import zipfile
 import os
@@ -75,6 +76,107 @@ class TestOptions:
 
         # Reset database
         config.CFG_DATABASE = {}
+
+    def test_password_hash(self):
+        test_option = config.OptionPasswordHash(self.test_section, self.test_keyword)
+        test_option.set("correct horse battery staple")
+
+        assert test_option().startswith("pbkdf2_sha256$600000$")
+        assert "correct horse battery staple" not in test_option()
+        assert test_option.verify("correct horse battery staple")
+        assert not test_option.verify("wrong password")
+        assert test_option.get_dict() == {self.test_keyword: "**********"}
+        assert test_option.get_dict(for_public_api=True) == {self.test_keyword: "**********"}
+
+        original_hash = test_option()
+        test_option.set("**********")
+        assert test_option() == original_hash
+
+        test_option.set("")
+        assert test_option() == ""
+        assert not test_option.verify("correct horse battery staple")
+
+        # Reset database
+        config.CFG_DATABASE = {}
+
+    def test_migrate_web_password_to_hash(self, tmp_path):
+        ini_file = tmp_path / "sabnzbd.ini"
+        ini_file.write_text("__version__ = 19\n[misc]\nusername = user\npassword = old-web-password\n")
+
+        config.CFG_DATABASE = {}
+        importlib.reload(sabnzbd.cfg)
+        try:
+            result, message = config.read_config(str(ini_file))
+            assert result, message
+            assert sabnzbd.cfg.password() == ""
+            assert sabnzbd.cfg.password_hash.verify("old-web-password")
+
+            saved_config = ini_file.read_text()
+            assert "password_hash = pbkdf2_sha256$" in saved_config
+            assert "old-web-password" not in saved_config
+            assert "old-web-password" not in (ini_file.with_name("sabnzbd.ini.bak").read_text())
+        finally:
+            config.CFG_DATABASE = {}
+            importlib.reload(sabnzbd.cfg)
+
+    def test_migrate_web_password_rejects_locked_config(self, tmp_path):
+        ini_file = tmp_path / "sabnzbd.ini"
+        ini_file.write_text(
+            "__version__ = 19\n[misc]\nconfig_lock = 1\nusername = user\npassword = old-web-password\n"
+        )
+
+        config.CFG_DATABASE = {}
+        importlib.reload(sabnzbd.cfg)
+        try:
+            result, message = config.read_config(str(ini_file))
+            assert not result
+            assert message == "Cannot migrate the web interface password while configuration is locked"
+            assert "old-web-password" in ini_file.read_text()
+        finally:
+            config.CFG_DATABASE = {}
+            importlib.reload(sabnzbd.cfg)
+
+    def test_legacy_password_api_setting_updates_hash(self):
+        old_hash = sabnzbd.cfg.password_hash()
+        old_password = sabnzbd.cfg.password()
+        try:
+            assert config.set_config({"section": "misc", "keyword": "password", "value": "new-web-password"})
+            assert sabnzbd.cfg.password() == ""
+            assert sabnzbd.cfg.password_hash.verify("new-web-password")
+        finally:
+            sabnzbd.cfg.password.set(old_password)
+            sabnzbd.cfg.password_hash.set(old_hash)
+
+    def test_migrate_web_password_keeps_safe_backup_when_primary_replace_fails(self, tmp_path, monkeypatch):
+        ini_file = tmp_path / "sabnzbd.ini"
+        ini_file.write_text("__version__ = 19\n[misc]\nusername = user\npassword = old-web-password\n")
+        original_replace = config.os.replace
+
+        def fail_primary_replace(source, destination):
+            if destination == str(ini_file):
+                raise OSError("simulated primary replace failure")
+            return original_replace(source, destination)
+
+        config.CFG_DATABASE = {}
+        importlib.reload(sabnzbd.cfg)
+        monkeypatch.setattr(config.os, "replace", fail_primary_replace)
+        try:
+            result, message = config.read_config(str(ini_file))
+            assert not result
+            assert message == "Failed to persist the migrated web interface password"
+            assert "old-web-password" in ini_file.read_text()
+            assert "old-web-password" not in ini_file.with_name("sabnzbd.ini.bak").read_text()
+        finally:
+            config.CFG_DATABASE = {}
+            importlib.reload(sabnzbd.cfg)
+
+    def test_trusted_proxy_address_validator(self):
+        assert sabnzbd.cfg.validate_trusted_proxy_addresses(["10.4.1.20", "fd00::20"]) == (
+            None,
+            ["10.4.1.20", "fd00::20"],
+        )
+        assert sabnzbd.cfg.validate_trusted_proxy_addresses(["10.4.1.20/24"])[0] == "Invalid trusted proxy address"
+        assert sabnzbd.cfg.validate_trusted_proxy_addresses(["not-an-address"])[0] == "Invalid trusted proxy address"
 
 
 @pytest.mark.usefixtures("clean_cache_dir")

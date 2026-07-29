@@ -1258,6 +1258,7 @@ def main():
     if no_login:
         sabnzbd.cfg.username.set("")
         sabnzbd.cfg.password.set("")
+        sabnzbd.cfg.password_hash.set("")
 
     # Overwrite inet_exposure from command-line for VPS-setups
     if inet_exposure:

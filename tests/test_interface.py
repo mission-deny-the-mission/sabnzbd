@@ -28,6 +28,37 @@ from tests.testhelper import *
 
 class TestInterfaceFunctions:
     @pytest.mark.parametrize(
+        "remote_ip, authentik_username, xff_header, expected",
+        [
+            ("10.4.1.20", "harry", None, True),
+            ("10.4.1.20", "harry", "203.0.113.1", True),
+            ("10.4.1.21", "harry", None, False),
+            ("10.4.1.21", "harry", "10.4.1.20", False),
+            ("10.4.1.20", None, None, False),
+            ("10.4.1.20", "   ", None, False),
+        ],
+    )
+    def test_authentik_proxy_sso(self, remote_ip, authentik_username, xff_header, expected):
+        @set_config({"authentik_proxy_trusted_proxies": ["10.4.1.20"], "html_login": True})
+        def _func():
+            cherrypy.request.remote.ip = remote_ip
+            cherrypy.request.headers["X-Authentik-Username"] = authentik_username
+            cherrypy.request.headers["X-Forwarded-For"] = xff_header
+            assert interface.check_authentik_proxy_sso() is expected
+            assert interface.check_login() is expected
+
+        _func()
+
+    def test_authentik_proxy_sso_disables_basic_auth(self):
+        @set_config({"authentik_proxy_trusted_proxies": ["10.4.1.20"]})
+        def _func():
+            conf = {}
+            interface.set_auth(conf)
+            assert conf["tools.auth_basic.on"] is False
+
+        _func()
+
+    @pytest.mark.parametrize(
         "remote_ip, local_ranges, xff_header, result_with_xff",
         [
             ("10.11.12.13", None, None, True),

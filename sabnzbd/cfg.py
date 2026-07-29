@@ -32,6 +32,7 @@ from sabnzbd.config import (
     OptionBool,
     OptionNumber,
     OptionPassword,
+    OptionPasswordHash,
     OptionDir,
     OptionStr,
     OptionList,
@@ -127,6 +128,18 @@ def all_lowercase(value: Union[str, List]) -> Tuple[None, Union[str, List]]:
     if isinstance(value, list):
         return None, [item.lower().strip() for item in value]
     return None, value.lower().strip()
+
+
+def validate_trusted_proxy_addresses(value: List[str]) -> ValidateResult:
+    """Accept only exact IP addresses for trusted Authentik proxy peers."""
+    normalized = []
+    for entry in value:
+        try:
+            address = ipaddress.ip_address(entry.strip())
+        except ValueError:
+            return "Invalid trusted proxy address", None
+        normalized.append(str(address))
+    return None, normalized
 
 
 def lower_case_ext(value: Union[str, List]) -> Tuple[None, Union[str, List]]:
@@ -349,7 +362,10 @@ web_host = OptionStr("misc", "host", DEF_HOST, validation=validate_host)
 web_port = OptionStr("misc", "port", DEF_PORT)
 https_port = OptionStr("misc", "https_port")
 username = OptionStr("misc", "username")
+# password is retained only as a read-once migration source for existing web credentials.
+# New web passwords are persisted as one-way PBKDF2 hashes in password_hash.
 password = OptionPassword("misc", "password")
+password_hash = OptionPasswordHash("misc", "password_hash")
 bandwidth_max = OptionStr("misc", "bandwidth_max")
 cache_limit = OptionStr("misc", "cache_limit")
 web_dir = OptionStr("misc", "web_dir", DEF_STD_WEB_DIR)
@@ -524,6 +540,9 @@ ipv6_servers = OptionBool("misc", "ipv6_servers", True)
 url_base = OptionStr("misc", "url_base", "", validation=validate_url_base)
 host_whitelist = OptionList("misc", "host_whitelist", validation=all_lowercase)
 local_ranges = OptionList("misc", "local_ranges", protect=True)
+authentik_proxy_trusted_proxies = OptionList(
+    "misc", "authentik_proxy_trusted_proxies", validation=validate_trusted_proxy_addresses, protect=True, public=False
+)
 max_url_retries = OptionNumber("misc", "max_url_retries", 10, minval=1)
 downloader_sleep_time = OptionNumber("misc", "downloader_sleep_time", 10, minval=0)
 receive_threads = OptionNumber("misc", "receive_threads", 2, minval=1)

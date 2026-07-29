@@ -255,6 +255,7 @@ def initialize(pause_downloader=False, clean_up=False, repair=0):
     cfg.url_base.callback(trigger_restart)
     cfg.username.callback(cfg.guard_restart)
     cfg.password.callback(cfg.guard_restart)
+    cfg.password_hash.callback(cfg.guard_restart)
     cfg.log_dir.callback(cfg.guard_restart)
     cfg.https_port.callback(cfg.guard_restart)
     cfg.https_cert.callback(cfg.guard_restart)

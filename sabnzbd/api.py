@@ -140,6 +140,10 @@ def _api_set_config(name: str, kwargs: Dict[str, Union[str, List[str]]]) -> byte
         if not res:
             return report(_MSG_NO_SUCH_CONFIG)
     config.save_config()
+    # The legacy misc/password API setter is intentionally translated to the
+    # one-way password_hash option, so report the actual active setting.
+    if kwargs.get("section") == "misc" and kwargs.get("keyword") == "password":
+        kwargs["keyword"] = "password_hash"
     res, data = config.get_dconfig(kwargs.get("section"), kwargs.get("keyword"))
     return report(keyword="config", data=data)
 

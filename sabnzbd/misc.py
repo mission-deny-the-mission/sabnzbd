@@ -558,11 +558,10 @@ def upload_file_to_sabnzbd(url, fp):
         if apikey and "apikey" not in url:
             url = "%s&apikey=%s" % (url, apikey)
         if "apikey" not in url:
-            # Use alternative login method
-            username = cfg.username()
-            password = cfg.password()
-            if username and password:
-                url = "%s&ma_username=%s&ma_password=%s" % (url, username, password)
+            # Web-interface passwords are one-way hashes and cannot be used
+            # for the legacy macOS upload fallback. API keys are required.
+            if cfg.username():
+                logging.warning("No API key is configured for local NZB upload")
         get_from_url(url)
     except:
         logging.error(T("Failed to upload file: %s"), fp)
