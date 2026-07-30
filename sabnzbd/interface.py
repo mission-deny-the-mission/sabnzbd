@@ -53,6 +53,7 @@ from sabnzbd.misc import (
     is_none,
     get_cpu_name,
     clean_comma_separated_list,
+    strip_ipv4_mapped_notation,
 )
 from sabnzbd.get_addrinfo import get_fastest_addrinfo
 from sabnzbd.filesystem import (
@@ -232,7 +233,7 @@ def check_hostname():
     if only allowed to be accessed via localhost.
     """
     # If login is enabled, no API-key can be deducted
-    if cfg.username() and cfg.password():
+    if cfg.username() and (cfg.password_hash() or cfg.password()):
         return True
 
     # Don't allow requests without Host
@@ -331,9 +332,33 @@ def check_login_cookie():
     return cherrypy.request.cookie["login_cookie"].value == hashlib.sha1(cookie_str).hexdigest()
 
 
+def authentik_proxy_sso_enabled() -> bool:
+    """Return whether strict Authentik proxy-header SSO is enabled."""
+    return bool(sabnzbd.cfg.authentik_proxy_trusted_proxies())
+
+
+def check_authentik_proxy_sso() -> bool:
+    """Trust Authentik's identity header only from an explicit TCP peer.
+
+    The direct CherryPy peer address is deliberately used instead of
+    X-Forwarded-For, which must never determine whether an identity header is
+    trusted.
+    """
+    peer_ip = strip_ipv4_mapped_notation(cherrypy.request.remote.ip)
+    if peer_ip not in sabnzbd.cfg.authentik_proxy_trusted_proxies():
+        return False
+    username = cherrypy.request.headers.get("X-authentik-username")
+    return bool(username and username.strip())
+
+
 def check_login():
-    # Not when no authentication required or basic-auth is on
-    if not cfg.html_login() or not cfg.username() or not cfg.password():
+    # A configured trusted-proxy list selects strict SSO. Never fall back to
+    # cookies or local credentials, otherwise a direct client could bypass it.
+    if authentik_proxy_sso_enabled():
+        return check_authentik_proxy_sso()
+
+    # Not when no authentication is required or basic-auth is on
+    if not cfg.html_login() or not cfg.username() or not (cfg.password_hash() or cfg.password()):
         return True
 
     # If we show login for external IP, by using access_type=6 we can check if IP match
@@ -346,12 +371,18 @@ def check_login():
 
 def check_basic_auth(_, username, password):
     """CherryPy basic authentication validation"""
+    if authentik_proxy_sso_enabled():
+        return False
+    if cfg.password_hash():
+        return username == cfg.username() and cfg.password_hash.verify(password)
     return username == cfg.username() and password == cfg.password()
 
 
 def set_auth(conf):
     """Set the authentication for CherryPy"""
-    if cfg.username() and cfg.password() and not cfg.html_login():
+    if authentik_proxy_sso_enabled():
+        conf.update({"tools.auth_basic.on": False})
+    elif cfg.username() and (cfg.password_hash() or cfg.password()) and not cfg.html_login():
         conf.update(
             {
                 "tools.auth_basic.on": True,
@@ -466,8 +497,9 @@ class MainPage:
 
             # Have logout only with HTML and if inet=5, only when we are external
             info["have_logout"] = (
-                cfg.username()
-                and cfg.password()
+                not authentik_proxy_sso_enabled()
+                and cfg.username()
+                and (cfg.password_hash() or cfg.password())
                 and (
                     cfg.html_login()
                     and (cfg.inet_exposure() < 5 or (cfg.inet_exposure() == 5 and not check_access(access_type=6)))
@@ -661,6 +693,12 @@ def get_access_info():
 class LoginPage:
     @secured_expose(check_for_login=False)
     def index(self, **kwargs):
+        # Authentik SSO is strictly proxy-header based; SAB's local login
+        # cookie cannot log an Authentik session in or out.
+        if authentik_proxy_sso_enabled():
+            cherrypy.response.status = 401
+            return _MSG_MISSING_AUTH
+
         # Base output var
         info = build_header(sabnzbd.WEB_DIR_CONFIG)
         info["error"] = ""
@@ -675,7 +713,11 @@ class LoginPage:
             raise Raiser("/")
 
         # Check login info
-        if kwargs.get("username") == cfg.username() and kwargs.get("password") == cfg.password():
+        if cfg.password_hash():
+            password_ok = cfg.password_hash.verify(kwargs.get("password", ""))
+        else:
+            password_ok = kwargs.get("password") == cfg.password()
+        if kwargs.get("username") == cfg.username() and password_ok:
             # Save login cookie
             set_login_cookie(remember_me=kwargs.get("remember_me", False))
             # Log the success
@@ -1005,7 +1047,7 @@ class ConfigGeneral:
 
         conf["web_list"] = web_list
         conf["web_dir"] = "%s - %s" % (cfg.web_dir(), cfg.web_color())
-        conf["password"] = cfg.password.get_stars()
+        conf["password"] = cfg.password_hash.get_stars()
 
         conf["language"] = cfg.language()
         conf["lang_list"] = list_languages()
@@ -1030,7 +1072,7 @@ class ConfigGeneral:
                 return badParameterResponse(msg, ajax=kwargs.get("ajax"))
 
         # Handle special options
-        cfg.password.set(kwargs.get("password"))
+        cfg.password_hash.set(kwargs.get("password", ""))
 
         web_dir = kwargs.get("web_dir")
         change_web_dir(web_dir)
